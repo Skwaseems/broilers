@@ -130,7 +130,10 @@ www redirects to it), also https://sharhan-broilers.pages.dev and https://sharha
 - Inbox as WhatsApp-style chats (built 20 Nov 2026; live for every admin with the Inbox right since 21 Nov 2026, admin IDs and
   Google sign-ins alike; the old Inbox list `inbox-card` is hidden for them). Chat list (one row per customer, unread counts per device in localStorage `sb-chat-seen`)
   and a conversation view with a reply box. Their messages: `whatsapp_inbox` (now also `media` {id, mime, filename, voice} for photos,
-  voice notes, documents: shown as labels for now). Ours: `whatsapp_chat` {to, kind: catalogue|auto|reply, text, waMessageId, by, at},
+  voice notes, documents). Since 30 Nov 2026 the chat shows them: the Worker's `/media/<id>` (Inbox or Send right) fetches the file
+  from Meta with our token and keeps it in KV `media:<id>` for 180 days (also saved as the message arrives; "Remove a number" deletes
+  them); admin.html loads it with the sign-in token as a blob (`chatMediaUrl`): photos inline (tap = full screen + Download), voice
+  notes as a player, videos and documents on tap. Ours: `whatsapp_chat` {to, kind: catalogue|auto|reply, text, waMessageId, by, at},
   written by the Worker (`noteChat`; a catalogue batch writes all its rows in one commit). Ticks from whatsapp_status_log by
   waMessageId (`noteStatuses`). Replies go through the Worker's `/chat-send` (the inbox right, `ROUTE_RIGHTS`), only within 24 h of
   the customer's last message (WhatsApp's rule); after that the box is closed. Plan: photos/voice notes, browser notifications,

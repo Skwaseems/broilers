@@ -1023,6 +1023,18 @@
     .chat-b.auto { background: #eef6ff; }
     .chat-b .chat-meta { display: block; text-align: right; font-size: 11px; color: #667781; margin-top: 2px; white-space: nowrap; }
     .chat-b .chat-by { display: block; font-size: 11px; color: #667781; margin-bottom: 2px; }
+    .chat-media { white-space: normal; }
+    .chat-img { display: block; max-width: min(260px, 100%); max-height: 320px; border-radius: 6px; cursor: zoom-in; background: #f0f2f5; }
+    .chat-img.sticker { max-width: 140px; background: none; }
+    .chat-media audio { display: block; width: 250px; max-width: 100%; }
+    .chat-media video { display: block; max-width: min(260px, 100%); max-height: 320px; border-radius: 6px; }
+    .chat-media-wait { display: block; color: #667781; font-size: 13px; padding: 8px 2px; }
+    .chat-media-btn { font: inherit; font-size: 14px; text-align: left; border: 1px solid #d1d7db; background: #f7f8fa; border-radius: 6px; padding: 8px 10px; cursor: pointer; color: inherit; max-width: 100%; }
+    .chat-cap { display: block; margin-top: 4px; }
+    .chat-lightbox { position: fixed; inset: 0; z-index: 2000; background: rgba(0,0,0,.92); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 16px; }
+    .chat-lightbox img { max-width: 100%; max-height: calc(100dvh - 110px); object-fit: contain; }
+    .chat-lb-bar { display: flex; gap: 12px; }
+    .chat-lb-btn { font: inherit; font-size: 15px; color: #fff; background: rgba(255,255,255,.15); border: 1px solid rgba(255,255,255,.4); border-radius: 6px; padding: 9px 16px; text-decoration: none; cursor: pointer; }
     .chat-tick { margin-left: 4px; letter-spacing: -3px; }
     .chat-tick.read { color: #53bdeb; }
     .chat-tick.failed { color: #b3261e; letter-spacing: 0; }
@@ -5082,6 +5094,74 @@
       if (MEDIA_LABEL[m.type]) return MEDIA_LABEL[m.type] + (m.media && m.media.filename ? ": " + m.media.filename : "") + (m.text ? "\n" + m.text : "");
       return m.text || "[" + (m.type || "message") + "]";
     }
+    // Their photos, voice notes, videos and documents (30 Nov 2026): fetched from the Worker's /media/<id> with the
+    // sign-in token (so only admins can open them), kept per page as blob URLs. Photos and voice notes load at once;
+    // videos and documents on tap.
+    const mediaUrls = {};
+    function chatMediaUrl(id) {
+      if (!mediaUrls[id]) {
+        mediaUrls[id] = (async () => {
+          const token = await auth.currentUser.getIdToken();
+          const res = await fetch(WORKER_BASE + "/media/" + id, { headers: { Authorization: "Bearer " + token } });
+          if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error(d.error || "Couldn't load (" + res.status + ")"); }
+          return URL.createObjectURL(await res.blob());
+        })();
+        mediaUrls[id].catch(() => { delete mediaUrls[id]; });
+      }
+      return mediaUrls[id];
+    }
+    function chatLightbox(url, name) {
+      const close = el("button", { type: "button", className: "chat-lb-btn", textContent: "✕ Close" });
+      const save = el("a", { className: "chat-lb-btn", href: url, download: name, textContent: "⬇ Download" });
+      const box = el("div", { className: "chat-lightbox" }, [el("img", { src: url, alt: "Photo" }), el("div", { className: "chat-lb-bar" }, [save, close])]);
+      const shut = () => box.remove();
+      close.addEventListener("click", shut);
+      box.addEventListener("click", (e) => { if (e.target === box) shut(); });
+      document.body.appendChild(box);
+    }
+    // The same element is reused when the chat redraws (new message, ticks), so a playing voice note isn't cut off.
+    const mediaEls = {};
+    function chatMediaEl(m) {
+      const id = String(m.media.id);
+      if (!mediaEls[id]) mediaEls[id] = buildMediaEl(m, id);
+      return mediaEls[id];
+    }
+    function buildMediaEl(m, id) {
+      const mime = m.media.mime || "";
+      const ext = (mime.split("/")[1] || "bin").split(";")[0].replace("jpeg", "jpg");
+      const fileName = m.media.filename || ("whatsapp-" + m.type + "-" + id.slice(-6) + "." + ext);
+      const wrap = el("div", { className: "chat-media" });
+      const fail = (e) => { wrap.textContent = inLabel({ type: m.type, media: m.media }) + " · couldn't open: " + e.message; };
+      if (m.type === "image" || m.type === "sticker") {
+        wrap.appendChild(el("span", { className: "chat-media-wait", textContent: "📷 Loading photo…" }));
+        chatMediaUrl(id).then((url) => {
+          const img = el("img", { className: "chat-img" + (m.type === "sticker" ? " sticker" : ""), src: url, alt: "Photo from the customer" });
+          img.addEventListener("click", () => chatLightbox(url, fileName));
+          wrap.replaceChildren(img);
+        }, fail);
+      } else if (m.type === "audio") {
+        wrap.appendChild(el("span", { className: "chat-media-wait", textContent: (m.media.voice ? "🎤 Voice note" : "🎵 Audio") + " · loading…" }));
+        chatMediaUrl(id).then((url) => {
+          wrap.replaceChildren(el("span", { className: "chat-by", textContent: m.media.voice ? "🎤 Voice note" : "🎵 Audio" }), el("audio", { controls: true, preload: "metadata", src: url }));
+        }, fail);
+      } else {
+        const label = inLabel({ type: m.type, media: m.media });
+        const btn = el("button", { type: "button", className: "chat-media-btn", textContent: label + " · Tap to open" });
+        btn.addEventListener("click", () => {
+          btn.disabled = true;
+          btn.textContent = label + " · loading…";
+          chatMediaUrl(id).then((url) => {
+            if (m.type === "video") return wrap.replaceChildren(el("video", { controls: true, autoplay: true, playsInline: true, src: url }));
+            btn.disabled = false;
+            btn.textContent = label + " · Tap to open";
+            const a = el("a", { href: url, download: fileName, target: "_blank", rel: "noopener" });
+            document.body.appendChild(a); a.click(); a.remove();
+          }, (e) => { btn.disabled = false; btn.textContent = label + " · couldn't open: " + e.message; });
+        });
+        wrap.appendChild(btn);
+      }
+      return wrap;
+    }
     function chatNote(text, err) { const n = $("chat-note"); n.textContent = text || ""; n.className = "chat-note" + (err ? " err" : ""); }
     function chatDay(t) {
       const w = chatWhen(t);
@@ -5127,7 +5207,7 @@
         if (!k) return;
         const c = get(k);
         const t = msgTime(m.timestamp);
-        c.msgs.push({ dir: "in", t, text: inLabel(m) });
+        c.msgs.push({ dir: "in", t, text: inLabel(m), type: m.type, media: m.media || null, caption: m.text || "" });
         if (t >= c.lastIn) { c.lastIn = t; c.phone = String(m.from).replace(/\D/g, ""); if (m.name) c.profile = m.name; }
       });
       chatOut.forEach((o) => {
@@ -5245,7 +5325,9 @@
         const parts = [];
         if (m.dir === "out" && m.kind !== "reply") parts.push(el("span", { className: "chat-by", textContent: m.kind === "catalogue" ? "Catalogue" : m.kind === "rates" ? "Rates" : "Automatic reply" }));
         else if (m.dir === "out" && m.by) parts.push(el("span", { className: "chat-by", textContent: m.by }));
-        parts.push(document.createTextNode(m.text || ""));
+        const media = m.dir === "in" && m.media && m.media.id ? chatMediaEl(m) : null;
+        if (media) { parts.push(media); if (m.caption) parts.push(el("span", { className: "chat-cap", textContent: m.caption })); }
+        else parts.push(document.createTextNode(m.text || ""));
         parts.push(meta);
         const s = m.id && statusById[m.id];
         if (s && s.status === "failed") { const e = (s.errors || [])[0] || {}; parts.push(el("span", { className: "chat-err", textContent: "Not delivered: " + (ERROR_TEXT[e.code] || e.title || "unknown reason") })); }

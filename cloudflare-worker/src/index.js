@@ -121,11 +121,12 @@ async function isHiddenNumber(env, phone) {
 
 // Without confirm it only counts; with confirm it deletes, permanently.
 async function purgeNumber(env, mobile, confirm) {
-  const writes = [], found = {};
+  const writes = [], found = {}, mediaIds = [];
   for (const [collection, field] of Object.entries(PURGE_FIELDS)) {
     const matches = (await listDocuments(env, collection)).filter((d) => lastTen(d[field]) === mobile);
     found[collection] = matches.length;
     matches.forEach((d) => writes.push({ delete: [collection, d.id] }));
+    if (collection === "whatsapp_inbox") matches.forEach((d) => { if (d.media && d.media.id) mediaIds.push(String(d.media.id)); });
   }
   const application = await getDocument(env, "credit_applications", mobile).catch(() => null);
   found.credit_applications = application ? 1 : 0;
@@ -164,6 +165,7 @@ async function purgeNumber(env, mobile, confirm) {
   writes.push({ set: ["hidden_numbers", await numberKey(mobile), { at: new Date().toISOString() }] });
   await commitWrites(env, writes);
   for (const slot of KYC_SLOTS) await env.CATALOGUE_IMAGES.delete(kycKey(mobile, slot));
+  for (const id of mediaIds) await env.CATALOGUE_IMAGES.delete(mediaKey(id)); // their photos / voice notes
   hiddenCache = { at: 0, ids: new Set() };
   return { found, total, removed: true };
 }
@@ -231,6 +233,7 @@ const ROUTE_RIGHTS = {
 function routeRights(path) {
   if (ROUTE_RIGHTS[path]) return ROUTE_RIGHTS[path];
   if (path.startsWith("/kyc/")) return ["credit"];
+  if (path.startsWith("/media/")) return ["inbox", "send"];
   if (path.startsWith("/catalogue-image/")) return ["products", "send", "website", "credit"];
   return null;
 }
@@ -418,6 +421,26 @@ function orderText(order) {
   if (!order || !Array.isArray(order.product_items)) return null;
   const lines = order.product_items.map((p) => `${p.quantity} × ${p.product_retailer_id}` + (p.item_price ? ` (₹${p.item_price}/kg)` : ""));
   return "🛒 Order: " + lines.join(", ") + (order.text ? ` — “${order.text}”` : "");
+}
+
+// ---- Customers' photos, voice notes, videos and documents (Admin → Inbox chats, 30 Nov 2026) ----
+// Meta gives a media id; the file is fetched with our token and kept in KV (media:<id>, 180 days) so it still opens
+// after Meta's copy is gone. Served only to admins with the Inbox or Send right (/media/<id>).
+const MEDIA_MAX_BYTES = 20 * 1024 * 1024;
+const MEDIA_TTL = 180 * 24 * 3600;
+const mediaKey = (id) => "media:" + id;
+async function mediaFile(env, id) {
+  const kept = await env.CATALOGUE_IMAGES.getWithMetadata(mediaKey(id), "arrayBuffer");
+  if (kept && kept.value) return { bytes: kept.value, mime: (kept.metadata && kept.metadata.mime) || "application/octet-stream" };
+  const info = await graph(env, id);
+  if (!info.url) throw new Error("WhatsApp no longer has this file.");
+  if (info.file_size > MEDIA_MAX_BYTES) throw new Error("The file is larger than 20 MB.");
+  const res = await fetch(info.url, { headers: { Authorization: `Bearer ${env.META_ACCESS_TOKEN}` } });
+  if (!res.ok) throw new Error("Couldn't download the file from WhatsApp (" + res.status + ").");
+  const bytes = await res.arrayBuffer();
+  const mime = String(info.mime_type || res.headers.get("Content-Type") || "application/octet-stream").split(";")[0];
+  if (bytes.byteLength <= MEDIA_MAX_BYTES) await env.CATALOGUE_IMAGES.put(mediaKey(id), bytes, { expirationTtl: MEDIA_TTL, metadata: { mime } });
+  return { bytes, mime };
 }
 
 function extractIncomingMessages(payload) {
@@ -1635,6 +1658,8 @@ export default {
           if (item) { item.id = m.payload; m.text = `🛒 Enquiry: ${item.name}`; m.enquiryItem = m.payload; }
         }
         await addDocument(env, "whatsapp_inbox", m);
+        // Keep a copy of their photo / voice note / document straight away (Meta's copy doesn't last).
+        if (signed && m.media && m.media.id) ctx.waitUntil(mediaFile(env, m.media.id).catch(() => {}));
         if (item) { ctx.waitUntil(enquiryReply(env, m, item).catch(() => {})); continue; }
         // Only for calls proven to come from Meta; after the response, so Meta gets its 200 straight away.
         if (signed) ctx.waitUntil(autoReply(env, m, url.origin).catch(() => {}));
@@ -1728,7 +1753,7 @@ export default {
     try {
       user = await requireAuthorizedUser(request, env);
     } catch (e) {
-      if (["/inbox", "/my-rights", "/chat-send", "/rates-send", "/rates-template","/usage", "/balance", "/balance-set", "/rate-sheet", "/purge-number", "/send-catalogue", "/catalogue-submit", "/catalogue-status", "/pick-submit", "/commerce-sync", "/products-submit", "/photo-submit", "/text-submit", "/kyc-delete"].includes(path) || path.startsWith("/catalogue-image/") || path.startsWith("/kyc/") || path.startsWith("/staff-")) {
+      if (["/inbox", "/my-rights", "/chat-send", "/rates-send", "/rates-template","/usage", "/balance", "/balance-set", "/rate-sheet", "/purge-number", "/send-catalogue", "/catalogue-submit", "/catalogue-status", "/pick-submit", "/commerce-sync", "/products-submit", "/photo-submit", "/text-submit", "/kyc-delete"].includes(path) || path.startsWith("/catalogue-image/") || path.startsWith("/kyc/") || path.startsWith("/media/") || path.startsWith("/staff-")) {
         return json({ error: e.message }, 401);
       }
       return new Response("Not found", { status: 404 });
@@ -1755,6 +1780,17 @@ export default {
     if (needs) {
       const mine = await rightsOf(env, user);
       if (!needs.some((r) => mine.includes(r))) return json({ error: "You don't have the right to do this. Ask the main admin (Admin → Users → Rights)." }, 403);
+    }
+
+    // Admin (Inbox / Send right): a customer's photo, voice note, video or document from their WhatsApp message.
+    const mediaMatch = path.match(/^\/media\/([0-9]{5,40})$/);
+    if (mediaMatch && request.method === "GET") {
+      try {
+        const f = await mediaFile(env, mediaMatch[1]);
+        return new Response(f.bytes, { headers: { "Content-Type": f.mime, "Cache-Control": "private, no-store", ...CORS_HEADERS } });
+      } catch (e) {
+        return json({ error: e.message }, 404);
+      }
     }
 
     // Admin: one KYC photo of a credit application.
