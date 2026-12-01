@@ -90,6 +90,9 @@ www redirects to it), also https://sharhan-broilers.pages.dev and https://sharha
 - Sending the weekly requirement records the customer in `form_customers/{mobile}` (via the Worker's `/form-customer`) so
   they appear in Customer rates, with their Rate Selection (`rateType`), which fills Rates -> Rate type unless an admin saved one later. It's kept apart from `whatsapp_customers`, the catalogue list, which needs their consent.
 - After Send Catalogue Now, the customers WhatsApp accepted are unticked (`send: false`); failed ones stay ticked.
+- Firestore is on the free Spark plan (50,000 reads / 20,000 writes a day, reset 1:30 PM IST); over it everything fails with 429
+  RESOURCE_EXHAUSTED, admin sign-in included. Keep reads low: a catalogue send reads the customer list once (`planCatalogueSend`,
+  kept in KV `sendrun:<run>` for the later batches of 10); one number's customer entries via `customersOf`, not the whole list.
 - Admin → Send step 2 shows "Last catalogue: who got it": counts of each customer's latest catalogue (Read, Delivered, Sent,
   Held back 131049, Not on WhatsApp 131026, other failure, never sent; `deliveryGroup`). Tapping a box filters the list (Tick these
   then ticks only them); "Download list" saves a CSV of the boxes shown. It reads the latest 600 entries of whatsapp_status_log.
