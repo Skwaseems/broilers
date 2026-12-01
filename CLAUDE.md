@@ -37,7 +37,8 @@ and `npx firebase-tools deploy --only hosting`; Worker: `cd cloudflare-worker &&
 rules: `npx firebase-tools deploy --only firestore:rules`. Never run `wrangler pages` from
 `cloudflare-worker/`.
 
-Live: https://sharhanbroilers.co.in (main address since 15 Nov 2026; Firebase Hosting custom domain, DNS at GoDaddy;
+Live: https://sharhanbroilers.co.in (main address since 15 Nov 2026; Firebase Hosting custom domain; registered at GoDaddy but its DNS is
+on Cloudflare (nameservers kurt/zoe.ns.cloudflare.com, seen 2 Dec 2026): add DNS records in Cloudflare, not GoDaddy;
 www redirects to it), also https://sharhan-broilers.pages.dev and https://sharhan-broilers.web.app (same site).
 `/p/<slug>` item pages run only on pages.dev (firebase.json redirects there); the Worker's SITE_URL and WhatsApp links stay on pages.dev.
 
@@ -123,7 +124,7 @@ www redirects to it), also https://sharhan-broilers.pages.dev and https://sharha
   `/email-catalogue` in batches of 10 with a KV run plan, public `/email-unsub` incl. Gmail one-click POST; unsubscribe.html on the
   main site). Firestore `email_contacts/{email}`, `email_settings/main` (sender on our domain, reply-to, message), `email_log`.
   Brevo key = Worker secret `BREVO_API_KEY` (the user sets it). Mail goes out from sharhanbroilers.co.in, which must be authenticated
-  in Brevo (DKIM/SPF/DMARC at GoDaddy), else it lands in Spam. Order copies by email stay dropped (the 19–20 Nov Gmail/Apps Script
+  in Brevo (DKIM/DMARC records in Cloudflare DNS), else it lands in Spam. Order copies by email stay dropped (the 19–20 Nov Gmail/Apps Script
   version landed in Spam and was removed).
 - One number for orders, credit and rates (owner, 20 Nov 2026): Order recipients WhatsApp number 1 (98201 32880); the API
   number 86558 15013 sends catalogues and, since 24 Nov 2026 (owner: not from the owner's phone), customer rates: Rates → "Send from
