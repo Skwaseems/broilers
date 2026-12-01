@@ -117,8 +117,14 @@ www redirects to it), also https://sharhan-broilers.pages.dev and https://sharha
   into `site_visits/{sid}` (Worker-only writes; `canSetRates()` reads). Admin → More → Visitors shows it live (rate admins only). Name and
   mobile only after that phone sent the form. index.html calls `sbWatch(event, detail)`. Admin devices set `sb-no-track` and are left out.
   "Remove a number from all records" also deletes that number's visits.
-- No email sending: catalogue by email and order copies were built 19–20 Nov 2026, then dropped (owner rejected the email plan,
-  20 Nov 2026) and removed. Don't bring them back unless asked.
+- Catalogue by email (2 Dec 2026, Brevo free plan, 300 a day): Admin → Send → "Catalogue by email", visible to and usable by ONLY the
+  Google sign-in waseemshaikh597@gmail.com (not admin IDs, not the owner, not other admins). Same list in three places:
+  `EMAIL_ADMINS` in admin.html and wrangler.toml, `isEmailAdmin()` in firestore.rules. Worker `src/email.js` (`/email-status`,
+  `/email-catalogue` in batches of 10 with a KV run plan, public `/email-unsub` incl. Gmail one-click POST; unsubscribe.html on the
+  main site). Firestore `email_contacts/{email}`, `email_settings/main` (sender on our domain, reply-to, message), `email_log`.
+  Brevo key = Worker secret `BREVO_API_KEY` (the user sets it). Mail goes out from sharhanbroilers.co.in, which must be authenticated
+  in Brevo (DKIM/SPF/DMARC at GoDaddy), else it lands in Spam. Order copies by email stay dropped (the 19–20 Nov Gmail/Apps Script
+  version landed in Spam and was removed).
 - One number for orders, credit and rates (owner, 20 Nov 2026): Order recipients WhatsApp number 1 (98201 32880); the API
   number 86558 15013 sends catalogues and, since 24 Nov 2026 (owner: not from the owner's phone), customer rates: Rates → "Send from
   86558 15013" (Worker `/rates-send`, rates right) sends the full message free within 24 h of the customer's last message, otherwise

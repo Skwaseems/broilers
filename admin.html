@@ -838,6 +838,7 @@
     }
 
     input[type=text],
+    input[type=email],
     input[type=password],
     input[type=date],
     textarea {
@@ -1737,6 +1738,78 @@
       font-size: 17px;
     }
 
+    .email-sender {
+      margin: 8px 0;
+      padding: 8px 10px;
+      border-radius: 4px;
+      background: #f6f1e6;
+      font-size: 14px;
+      line-height: 1.5;
+      overflow-wrap: anywhere;
+    }
+
+    .email-sender.ok { background: #eaf4ec; }
+    .email-sender.err { background: #fbeceb; }
+
+    .email-switch {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      margin: 10px 0;
+      font-size: 15px;
+      line-height: 1.4;
+    }
+
+    .email-switch input {
+      width: 20px;
+      height: 20px;
+      flex: none;
+      margin-top: 1px;
+    }
+
+    .email-list {
+      max-height: 320px;
+      overflow-y: auto;
+      margin: 8px 0 12px;
+    }
+
+    .email-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 0;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .email-row > div {
+      flex: 1;
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+
+    .email-row .muted {
+      font-size: 13px;
+    }
+
+    .email-week {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+      gap: 6px;
+      margin: 8px 0 4px;
+    }
+
+    .email-week div {
+      padding: 6px 8px;
+      border: 1px solid var(--line);
+      border-radius: 4px;
+      font-size: 13px;
+    }
+
+    .email-week strong {
+      display: block;
+      font-size: 18px;
+    }
+
     .dlv-head {
       display: flex;
       align-items: center;
@@ -1980,6 +2053,43 @@
           <button type="button" class="btn secondary small" id="usage-refresh">Refresh usage</button>
         </div>
         <div class="status" id="usage-status" role="status"></div>
+      </section>
+
+      <!-- Catalogue by email (Brevo): shown only to EMAIL_ADMINS; the Worker and the rules refuse everyone else. -->
+      <section class="card" id="email-card" aria-labelledby="email-title" hidden>
+        <h2 id="email-title">Catalogue by email</h2>
+        <p class="muted">Sent through Brevo from our own domain, so it reaches the Inbox. Only you can see this. Add only people who asked for the catalogue.</p>
+        <p class="email-sender" id="email-sender">Checking Brevo…</p>
+        <div id="email-week"></div>
+        <details class="card-fold" id="email-setup">
+          <summary><h3 class="pay-sub">Sender &amp; message</h3></summary>
+          <label class="site-field"><span class="cat-label">Sender email (on our domain, authenticated in Brevo)</span>
+            <input type="email" id="email-from" maxlength="80" placeholder="catalogue@sharhanbroilers.co.in" autocomplete="off"></label>
+          <label class="site-field"><span class="cat-label">Sender name</span>
+            <input type="text" id="email-from-name" maxlength="60" placeholder="Sharhan Broilers"></label>
+          <label class="site-field"><span class="cat-label">Replies go to</span>
+            <input type="email" id="email-reply-to" maxlength="80" placeholder="business Gmail" autocomplete="off"></label>
+          <label class="site-field"><span class="cat-label">Message (after "Dear name,")</span>
+            <textarea id="email-message" rows="4" maxlength="1500" placeholder="As requested, here is our current product list. Fill your weekly requirement with the button below and we'll confirm within 24 hours."></textarea></label>
+          <div class="row-form"><button class="btn secondary small" id="email-settings-save" type="button">Save</button></div>
+        </details>
+        <h3 class="pay-sub">Who gets it <span class="badge" id="email-count">0</span></h3>
+        <label class="site-field"><span class="cat-label">Add emails, one per line (name, email)</span>
+          <textarea id="email-add-text" rows="3" placeholder="Ramesh Hotel, ramesh@gmail.com&#10;orders@saicaterers.in"></textarea></label>
+        <div class="row-form"><button class="btn secondary small" id="email-add-btn" type="button">Add emails</button></div>
+        <div id="email-list" class="email-list"></div>
+        <div class="site-field" role="radiogroup" aria-label="Email style">
+          <span class="cat-label">Email style</span>
+          <label class="check email-switch"><input type="radio" name="email-style" value="simple" checked> <span><b>Simple</b> (recommended): one photo, product names, one button.</span></label>
+          <label class="check email-switch"><input type="radio" name="email-style" value="photos"> <span><b>With all photos</b>: a photo for each product.</span></label>
+        </div>
+        <label class="site-field"><span class="cat-label">Subject (use a new one each time you send)</span><input type="text" id="email-subject" maxlength="120" value="Product list from Sharhan Broilers"></label>
+        <div class="row-form">
+          <button class="btn secondary" id="email-test-btn" type="button">Send a test to me</button>
+          <button class="btn" id="email-send-btn" type="button">Send to all</button>
+        </div>
+        <div class="status" id="email-status" role="status"></div>
+        <div id="email-failed"></div>
       </section>
 
       <section class="card" aria-labelledby="unsub-title">
@@ -2674,6 +2784,7 @@
         setupUsersTab();
         startListeners();
         startChat();
+        startEmail();
         if (can("send") || can("whatsapp")) startAutoReplyListeners();
         if (can("orders")) { loadRecipients(); loadFormItems(); }
         if (can("credit")) { loadPayments(); loadCredit().then(startCreditApps); }
@@ -2691,6 +2802,9 @@
         chatUnsubs.forEach((u) => u());
         chatUnsubs = [];
         chatOpen = null;
+        emailUnsubs.forEach((u) => u());
+        emailUnsubs = [];
+        $("email-card").hidden = true;
       }
     });
 
@@ -4915,6 +5029,160 @@
         .then(() => logChange("Send catalogue", (on ? "Ticked " : "Unticked ") + (c.name || c.phone) + " · " + c.phone, []))
         .catch((e) => setStatus("send-status", "Couldn't update " + (c.name || c.phone) + ": " + e.message, "err"));
     }
+
+    // ---------- Catalogue by email through Brevo (2 Dec 2026; only EMAIL_ADMINS; Worker email.js) ----------
+    // Same list as EMAIL_ADMINS in wrangler.toml and isEmailAdmin() in firestore.rules. Google sign-in only, not admin IDs.
+    const EMAIL_ADMINS = ["waseemshaikh597@gmail.com"];
+    const isEmailAdmin = () => !me.staff && EMAIL_ADMINS.includes(String(me.user || "").toLowerCase());
+    const EMAIL_OK = /^[^\s@<>"',;:()]+@[^\s@<>"',;:()]+\.[a-z]{2,}$/i;
+    let emailContacts = [], emailUnsubs = [], emailInfo = null;
+    function startEmail() {
+      emailUnsubs.forEach((u) => u());
+      emailUnsubs = [];
+      $("email-card").hidden = !isEmailAdmin();
+      if (!isEmailAdmin()) return;
+      emailUnsubs.push(db.collection("email_contacts").onSnapshot((s) => {
+        emailContacts = s.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => String(a.name || a.email).localeCompare(String(b.name || b.email)));
+        renderEmailContacts();
+      }, (e) => setStatus("email-status", "Couldn't load emails: " + e.message, "err")));
+      db.collection("email_settings").doc("main").get().then((s) => {
+        const d = s.exists ? s.data() : {};
+        $("email-from").value = d.fromEmail || "";
+        $("email-from-name").value = d.fromName || "Sharhan Broilers";
+        $("email-reply-to").value = d.replyTo || helpEmail || "";
+        $("email-message").value = d.message || "";
+        if (!d.fromEmail) $("email-setup").open = true;
+      }).catch(() => {});
+      loadEmailStatus();
+    }
+    async function loadEmailStatus() {
+      const box = $("email-sender");
+      try {
+        const st = emailInfo = await api("/email-status");
+        const week = $("email-week");
+        week.innerHTML = "";
+        if (!st.connected) { box.className = "email-sender err"; box.textContent = "Brevo isn't connected yet: the Brevo API key has to be added to the Worker (one-time setup)."; return; }
+        if (st.error) { box.className = "email-sender err"; box.textContent = "Brevo problem: " + st.error; return; }
+        const parts = ["Brevo connected" + (st.account ? " (" + st.account + ")" : "")];
+        if (st.fromEmail) parts.push("sender " + st.fromEmail);
+        parts.push(st.sentToday + " of " + st.dayLimit + " sent today");
+        if (st.credits != null) parts.push(st.credits + " Brevo credits left");
+        let warn = "";
+        if (!st.fromEmail) warn = " · Type the sender email below and Save.";
+        else if (st.domain && st.domain.missing) warn = " · " + st.domain.name + " isn't added in Brevo yet (Senders, Domains): mail would land in Spam.";
+        else if (st.domain && !st.domain.authenticated) warn = " · " + st.domain.name + " isn't authenticated in Brevo yet (DNS records at GoDaddy): mail would land in Spam.";
+        box.className = "email-sender " + (warn ? "err" : "ok");
+        box.textContent = parts.join(" · ") + warn;
+        if (st.week && st.week.sent) {
+          $("email-week").appendChild(el("p", { className: "muted", textContent: "Last 7 days (Brevo):" }));
+          const grid = el("div", { className: "email-week" });
+          [["sent", "Sent"], ["delivered", "Delivered"], ["opened", "Opened"], ["clicked", "Clicked"], ["bounced", "Bounced"], ["blocked", "Blocked"], ["spam", "Marked spam"], ["unsubscribed", "Unsubscribed"]]
+            .forEach(([k, label]) => grid.appendChild(el("div", {}, [el("strong", { textContent: String(st.week[k] || 0) }), document.createTextNode(label)])));
+          week.appendChild(grid);
+        }
+      } catch (e) {
+        box.className = "email-sender err";
+        box.textContent = "Couldn't check Brevo: " + e.message;
+      }
+    }
+    function renderEmailContacts() {
+      const box = $("email-list");
+      box.innerHTML = "";
+      const active = emailContacts.filter((c) => !c.unsubscribed);
+      $("email-count").textContent = active.length;
+      $("email-send-btn").textContent = "Send to all (" + active.length + ")";
+      if (!emailContacts.length) box.appendChild(el("p", { className: "muted", textContent: "No emails yet. Add them above." }));
+      emailContacts.forEach((c) => {
+        const info = el("div", {}, [el("strong", { textContent: c.name || c.email }), el("div", { className: "muted", textContent: c.name ? c.email : "" })]);
+        const row = el("div", { className: "email-row" }, [info]);
+        if (c.unsubscribed) row.appendChild(el("span", { className: "badge err", textContent: "Unsubscribed" }));
+        else {
+          const del = el("button", { type: "button", className: "btn secondary small", textContent: "Remove" });
+          del.addEventListener("click", () => {
+            if (!confirm("Remove " + c.email + "?")) return;
+            db.collection("email_contacts").doc(c.id).delete().catch((e) => setStatus("email-status", "Couldn't remove: " + e.message, "err"));
+          });
+          row.appendChild(del);
+        }
+        box.appendChild(row);
+      });
+    }
+    $("email-settings-save").addEventListener("click", async () => {
+      const fromEmail = $("email-from").value.trim().toLowerCase(), replyTo = $("email-reply-to").value.trim().toLowerCase();
+      if (!EMAIL_OK.test(fromEmail)) return setStatus("email-status", "Type the sender email, e.g. catalogue@sharhanbroilers.co.in", "err");
+      if (/@(gmail|yahoo|hotmail|outlook)\./i.test(fromEmail)) return setStatus("email-status", "The sender must be on our own domain (…@sharhanbroilers.co.in), not Gmail: Gmail addresses sent through Brevo land in Spam.", "err");
+      if (replyTo && !EMAIL_OK.test(replyTo)) return setStatus("email-status", "\"Replies go to\" isn't an email.", "err");
+      try {
+        await db.collection("email_settings").doc("main").set({ fromEmail, fromName: $("email-from-name").value.trim().slice(0, 60) || "Sharhan Broilers",
+          replyTo, message: $("email-message").value.trim().slice(0, 1500), updatedAt: new Date().toISOString() });
+        setStatus("email-status", "Saved.", "ok");
+        loadEmailStatus();
+      } catch (e) {
+        setStatus("email-status", "Couldn't save: " + e.message, "err");
+      }
+    });
+    $("email-add-btn").addEventListener("click", async () => {
+      const have = new Set(emailContacts.map((c) => c.id));
+      const add = [], bad = [];
+      $("email-add-text").value.split(/\n+/).map((l) => l.trim()).filter(Boolean).forEach((line) => {
+        const parts = line.split(/[,\t;]+/).map((p) => p.trim().replace(/^<|>$/g, "")).filter(Boolean);
+        const email = (parts.find((p) => EMAIL_OK.test(p)) || "").toLowerCase();
+        if (!email) return bad.push(line);
+        const name = parts.filter((p) => p.toLowerCase() !== email).join(" ").replace(/[<>]/g, "").slice(0, 60);
+        if (!have.has(email) && !add.some((a) => a.email === email)) add.push({ email, name });
+      });
+      if (!add.length) return setStatus("email-status", bad.length ? "These don't look like emails: " + bad.slice(0, 3).join(" | ") : "Those emails are already in the list.", "err");
+      try {
+        for (let i = 0; i < add.length; i += 400) {
+          const batch = db.batch();
+          add.slice(i, i + 400).forEach((a) => batch.set(db.collection("email_contacts").doc(a.email), { email: a.email, name: a.name, addedAt: new Date().toISOString() }));
+          await batch.commit();
+        }
+        $("email-add-text").value = "";
+        setStatus("email-status", "Added " + add.length + "." + (bad.length ? " Skipped (not an email): " + bad.slice(0, 3).join(" | ") : ""), bad.length ? "err" : "ok");
+      } catch (e) {
+        setStatus("email-status", "Couldn't add: " + e.message, "err");
+      }
+    });
+    async function sendEmailCatalogue(mode) {
+      const n = emailContacts.filter((c) => !c.unsubscribed).length;
+      if (mode === "all") {
+        if (!n) return setStatus("email-status", "Add some emails first.", "err");
+        const left = emailInfo ? emailInfo.dayLimit - emailInfo.sentToday : null;
+        const later = left != null && n > left ? "\n\nBrevo's free plan sends " + left + " more today; it stops there and you can send to the rest tomorrow." : "";
+        if (!confirm("Send the catalogue by email to " + n + " people?" + later)) return;
+      }
+      const btn = $(mode === "all" ? "email-send-btn" : "email-test-btn");
+      btn.disabled = true;
+      $("email-failed").innerHTML = "";
+      const run = crypto.randomUUID().replace(/-/g, "");
+      const subject = $("email-subject").value.trim();
+      const style = (document.querySelector('input[name="email-style"]:checked') || {}).value || "simple";
+      let offset = 0, sent = 0, total = 0, stopped = false;
+      const failures = [];
+      try {
+        do {
+          setStatus("email-status", total ? "Sending… " + offset + " of " + total : "Sending…", "");
+          const r = await api("/email-catalogue", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode, subject, style, offset, run }) });
+          total = r.total;
+          r.results.forEach((x) => (x.ok ? sent++ : failures.push(x.to + ": " + x.error)));
+          if (r.limitReached) stopped = true;
+          offset = r.nextOffset;
+        } while (offset !== null && offset !== undefined);
+        const tail = stopped ? " Stopped at today's limit (" + (emailInfo ? emailInfo.dayLimit : 300) + " a day); send again tomorrow for the rest." : "";
+        setStatus("email-status", mode === "test"
+          ? (sent ? "Test sent to " + me.user + ". Check that it's in the Inbox (not Spam)." : "Test not sent.")
+          : "Sent to " + sent + " of " + total + "." + tail, failures.length || stopped ? "err" : "ok");
+        failures.slice(0, 10).forEach((f) => $("email-failed").appendChild(el("div", { className: "muted", textContent: "Not sent to " + f })));
+      } catch (e) {
+        setStatus("email-status", "Couldn't send: " + e.message + (sent ? " (sent to " + sent + " before stopping)" : ""), "err");
+      } finally {
+        btn.disabled = false;
+        loadEmailStatus();
+      }
+    }
+    $("email-test-btn").addEventListener("click", () => sendEmailCatalogue("test"));
+    $("email-send-btn").addEventListener("click", () => sendEmailCatalogue("all"));
 
     // Delivery breakdown of each customer's latest catalogue; tapping a box shows only those customers.
     const DLV_GROUPS = [

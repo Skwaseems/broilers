@@ -1,6 +1,7 @@
 import { listDocuments, addDocument, getDocument, setDocument, deleteDocument, commitWrites, queryDocuments } from "./firestore.js";
 import { verifyFirebaseIdToken } from "./verifyIdToken.js";
 import { staffRoute, requireStaff, isManager } from "./staff.js";
+import { isEmailAdmin, emailStatus, sendCatalogueEmails, emailUnsubscribe } from "./email.js";
 
 const GRAPH = "https://graph.facebook.com/v21.0";
 const MAX_CARDS_PER_CAROUSEL = 10; // Meta's hard limit for carousel templates
@@ -1772,6 +1773,11 @@ export default {
       return creditApply(env, request);
     }
 
+    // Public: the unsubscribe link in catalogue emails (email.js); POST = Gmail's one-click unsubscribe.
+    if (path === "/email-unsub" && (request.method === "GET" || request.method === "POST")) {
+      return emailUnsubscribe(env, request, url).catch(() => json({ ok: false }, 500));
+    }
+
     // Public: admin ID + password sign-in (wrong tries are counted and lock the ID).
     if (path === "/staff-login") return staffRoute(env, request, path, null, json);
 
@@ -1780,7 +1786,7 @@ export default {
     try {
       user = await requireAuthorizedUser(request, env);
     } catch (e) {
-      if (["/inbox", "/my-rights", "/chat-send", "/rates-send", "/rates-template","/usage", "/balance", "/balance-set", "/rate-sheet", "/purge-number", "/send-catalogue", "/catalogue-submit", "/catalogue-status", "/pick-submit", "/commerce-sync", "/products-submit", "/photo-submit", "/text-submit", "/kyc-delete"].includes(path) || path.startsWith("/catalogue-image/") || path.startsWith("/kyc/") || path.startsWith("/media/") || path.startsWith("/staff-")) {
+      if (["/inbox", "/my-rights", "/email-status", "/email-catalogue", "/chat-send", "/rates-send", "/rates-template","/usage", "/balance", "/balance-set", "/rate-sheet", "/purge-number", "/send-catalogue", "/catalogue-submit", "/catalogue-status", "/pick-submit", "/commerce-sync", "/products-submit", "/photo-submit", "/text-submit", "/kyc-delete"].includes(path) || path.startsWith("/catalogue-image/") || path.startsWith("/kyc/") || path.startsWith("/media/") || path.startsWith("/staff-")) {
         return json({ error: e.message }, 401);
       }
       return new Response("Not found", { status: 404 });
@@ -1790,6 +1796,20 @@ export default {
     if (path.startsWith("/staff-")) {
       const res = await staffRoute(env, request, path, user, json);
       if (res) return res;
+    }
+
+    // Catalogue by email (email.js): only EMAIL_ADMINS (one Google sign-in); everyone else gets "Not found".
+    if (path === "/email-status" || path === "/email-catalogue") {
+      if (!isEmailAdmin(env, user)) return new Response("Not found", { status: 404 });
+      try {
+        if (path === "/email-status" && request.method === "GET") return json(await emailStatus(env));
+        if (path === "/email-catalogue" && request.method === "POST") {
+          return json(await sendCatalogueEmails(env, user, await request.json().catch(() => ({})), sortedCatalogue, url.origin));
+        }
+      } catch (e) {
+        return json({ error: e.message }, 400);
+      }
+      return new Response("Not found", { status: 404 });
     }
 
     // Inbox chat view: send a typed reply (the Inbox right is checked above, ROUTE_RIGHTS).
