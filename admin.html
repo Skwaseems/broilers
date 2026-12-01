@@ -5069,6 +5069,7 @@
         if (st.credits != null) parts.push(st.credits + " Brevo credits left");
         let warn = "";
         if (!st.fromEmail) warn = " · Type the sender email below and Save.";
+        else if (st.fromEmail.split("@")[1] !== "sharhanbroilers.co.in") warn = " · The sender must end with @sharhanbroilers.co.in: fix it under Sender & message.";
         else if (st.domain && st.domain.missing) warn = " · " + st.domain.name + " isn't added in Brevo yet (Senders, Domains): mail would land in Spam.";
         else if (st.domain && !st.domain.authenticated) warn = " · " + st.domain.name + " isn't authenticated in Brevo yet (DNS records at GoDaddy): mail would land in Spam.";
         box.className = "email-sender " + (warn ? "err" : "ok");
@@ -5110,7 +5111,7 @@
     $("email-settings-save").addEventListener("click", async () => {
       const fromEmail = $("email-from").value.trim().toLowerCase(), replyTo = $("email-reply-to").value.trim().toLowerCase();
       if (!EMAIL_OK.test(fromEmail)) return setStatus("email-status", "Type the sender email, e.g. catalogue@sharhanbroilers.co.in", "err");
-      if (/@(gmail|yahoo|hotmail|outlook)\./i.test(fromEmail)) return setStatus("email-status", "The sender must be on our own domain (…@sharhanbroilers.co.in), not Gmail: Gmail addresses sent through Brevo land in Spam.", "err");
+      if (fromEmail.split("@")[1] !== "sharhanbroilers.co.in") return setStatus("email-status", "The sender must end with @sharhanbroilers.co.in (our domain authenticated in Brevo), e.g. catalogue@sharhanbroilers.co.in. Any other address fails or lands in Spam.", "err");
       if (replyTo && !EMAIL_OK.test(replyTo)) return setStatus("email-status", "\"Replies go to\" isn't an email.", "err");
       try {
         await db.collection("email_settings").doc("main").set({ fromEmail, fromName: $("email-from-name").value.trim().slice(0, 60) || "Sharhan Broilers",

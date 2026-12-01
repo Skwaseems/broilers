@@ -157,6 +157,9 @@ export async function sendCatalogueEmails(env, user, body, sortedCatalogue, orig
   if (!plan) {
     const set = await settingsOf(env);
     if (!set.fromEmail) throw new Error("Type the sender email (e.g. catalogue@sharhanbroilers.co.in) and Save first.");
+    // Only our authenticated domain: any other sender (even a one-letter typo) fails or lands in Spam.
+    const own = String(env.EMAIL_DOMAIN || "sharhanbroilers.co.in").toLowerCase();
+    if (set.fromEmail.split("@")[1] !== own) throw new Error(`The sender email must end with @${own} (it is ${set.fromEmail}). Fix it under Sender & message and Save.`);
     const subject = String(body.subject || "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, 120) || "Product list from Sharhan Broilers";
     const all = await sortedCatalogue(env);
     let items = all.filter((it) => it.onWhatsApp && it.image && !it.placeholder);
