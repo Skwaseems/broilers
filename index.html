@@ -3586,7 +3586,8 @@ table.sb-table-booking{min-width:0;}
   function sbpRender(){
     if (document.getElementById('sbp-hero')) return;
     var slug = sbpSlug();
-    if (!slug) return;
+    // ?order=1 without an item (e.g. the catalogue email's "Fill your weekly requirement"): just the form.
+    if (!slug) { sbpOpenOrder(null); return; }
     sbpFetch(slug).then(function(p){
       if (!p) { sbpOpenOrder(null); return; }
       if (!document.body || document.getElementById('sbp-hero')) return;
