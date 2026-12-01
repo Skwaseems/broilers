@@ -4238,10 +4238,12 @@
       btn.disabled = true;
       let offset = 0, sent = 0, failed = 0, total = 0;
       const failures = [], accepted = [];
+      // The Worker reads the customer list once per send and keeps it under this id for the later batches.
+      const run = crypto.randomUUID().replace(/-/g, "");
       try {
         do {
           setStatus("send-status", total ? "Sending… " + (sent + failed) + " of " + total : "Sending…", "");
-          const data = await api("/send-catalogue", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ offset, mode }) });
+          const data = await api("/send-catalogue", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ offset, mode, run }) });
           total = data.total;
           data.results.forEach((r) => (r.ok ? (sent++, accepted.push(tenDigits(r.to))) : (failed++, failures.push(r.to + ": " + r.error))));
           offset = data.nextOffset;

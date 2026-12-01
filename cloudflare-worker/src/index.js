@@ -1334,7 +1334,49 @@ async function releaseNextMessage(env, status) {
   }
 }
 
-async function sendCatalogueBatch(env, user, offset, limit, mode) {
+// One send = many batches of 10. The first batch works out who gets it and the messages and keeps them in KV for an
+// hour under the send's run id; later batches read them from KV. (Before 1 Dec 2026 every batch re-read the whole
+// customer list and catalogue from Firestore, which used up the free 50,000 reads a day on a big send.)
+const RUN_RE = /^[a-z0-9]{12,40}$/;
+async function sendCatalogueBatch(env, user, offset, limit, mode, run) {
+  const runKey = RUN_RE.test(run || "") ? "sendrun:" + run : "";
+  let plan = runKey && offset > 0 ? await env.CATALOGUE_IMAGES.get(runKey, "json").catch(() => null) : null;
+  if (!plan) {
+    plan = await planCatalogueSend(env, mode);
+    if (runKey) await env.CATALOGUE_IMAGES.put(runKey, JSON.stringify(plan), { expirationTtl: 3600 }).catch(() => {});
+  }
+  const { phones, messages } = plan;
+  const batch = phones.slice(offset, offset + limit);
+  const results = [], chats = [];
+  for (const to of batch) {
+    try {
+      const id = await sendInOrder(env, to, messages);
+      results.push({ to, ok: true });
+      chats.push({ set: ["whatsapp_chat", crypto.randomUUID().replace(/-/g, ""), chatDoc(to, "catalogue", catalogueLabel(messages[0]), id, user.email)] });
+    } catch (e) {
+      results.push({ to, ok: false, error: e.message });
+    }
+  }
+  // One write for the whole batch (the free plan limits outside calls per request).
+  await commitWrites(env, chats).catch(() => {});
+
+  const done = offset + batch.length >= phones.length;
+  if (done || offset === 0) {
+    await addDocument(env, "whatsapp_send_log", {
+      sentBy: user.email,
+      sentAt: new Date().toISOString(),
+      templates: messages.map((t) => t.name).join(", "),
+      mode: mode === "pick" ? "pick" : "full",
+      batchOffset: offset,
+      batchSize: results.length,
+      successCount: results.filter((r) => r.ok).length,
+    });
+  }
+  if (done && runKey) await env.CATALOGUE_IMAGES.delete(runKey).catch(() => {});
+  return { total: phones.length, offset, nextOffset: done ? null : offset + batch.length, results };
+}
+
+async function planCatalogueSend(env, mode) {
   const meta = (await getDocument(env, "catalogue_meta", "whatsapp")) || {};
   const [allCustomers, items] = await Promise.all([listDocuments(env, "whatsapp_customers"), sortedCatalogue(env)]);
   if (!allCustomers.length) throw new Error("No customers saved yet");
@@ -1364,35 +1406,8 @@ async function sendCatalogueBatch(env, user, offset, limit, mode) {
   }
 
   customers.sort((a, b) => (a.id < b.id ? -1 : 1));
-  const batch = customers.slice(offset, offset + limit);
-  const results = [], chats = [];
-  for (const c of batch) {
-    const to = (c.phone || "").replace(/\D/g, "");
-    if (!to) continue;
-    try {
-      const id = await sendInOrder(env, to, messages);
-      results.push({ to, ok: true });
-      chats.push({ set: ["whatsapp_chat", crypto.randomUUID().replace(/-/g, ""), chatDoc(to, "catalogue", catalogueLabel(messages[0]), id, user.email)] });
-    } catch (e) {
-      results.push({ to, ok: false, error: e.message });
-    }
-  }
-  // One write for the whole batch (the free plan limits outside calls per request).
-  await commitWrites(env, chats).catch(() => {});
-
-  const done = offset + batch.length >= customers.length;
-  if (done || offset === 0) {
-    await addDocument(env, "whatsapp_send_log", {
-      sentBy: user.email,
-      sentAt: new Date().toISOString(),
-      templates: messages.map((t) => t.name).join(", "),
-      mode: mode === "pick" ? "pick" : "full",
-      batchOffset: offset,
-      batchSize: results.length,
-      successCount: results.filter((r) => r.ok).length,
-    });
-  }
-  return { total: customers.length, offset, nextOffset: done ? null : offset + batch.length, results };
+  const phones = customers.map((c) => (c.phone || "").replace(/\D/g, "")).filter(Boolean);
+  return { phones, messages };
 }
 
 // Meta signs every webhook call with the app secret (X-Hub-Signature-256). Without
@@ -1498,9 +1513,22 @@ const START_WORDS = /^\s*(start|subscribe|unstop|resume|opt\s*-?\s*in|शुर�
 
 const last10 = (p) => String(p || "").replace(/\D/g, "").slice(-10);
 
+// This number's entries in the customer list. Looks up the usual ways a number is saved first (a few reads), and only
+// reads the whole list when none matches (a number saved in another format), to keep Firestore reads low.
+async function customersOf(env, phone) {
+  const ten = last10(phone);
+  if (ten.length !== 10) return [];
+  const forms = [...new Set([String(phone).replace(/\D/g, ""), "91" + ten, ten, "+91" + ten])];
+  const found = (await Promise.all(forms.map((f) => queryDocuments(env, "whatsapp_customers", "phone", f).catch(() => null))));
+  if (found.every((r) => r !== null)) {
+    const mine = [...new Map(found.flat().map((c) => [c.id, c])).values()];
+    if (mine.length) return mine;
+  }
+  return (await listDocuments(env, "whatsapp_customers")).filter((c) => last10(c.phone) === ten);
+}
+
 async function setSubscription(env, phone, name, unsubscribed, how) {
-  const customers = await listDocuments(env, "whatsapp_customers");
-  const mine = customers.filter((c) => last10(c.phone) === last10(phone));
+  const mine = await customersOf(env, phone);
   const at = new Date().toISOString();
   const change = unsubscribed
     ? { unsubscribed: true, send: false, unsubscribedAt: at, unsubscribedVia: how }
@@ -1517,8 +1545,7 @@ async function setSubscription(env, phone, name, unsubscribed, how) {
 }
 
 async function isUnsubscribed(env, phone) {
-  const customers = await listDocuments(env, "whatsapp_customers");
-  return customers.some((c) => last10(c.phone) === last10(phone) && c.unsubscribed);
+  return (await customersOf(env, phone)).some((c) => c.unsubscribed);
 }
 
 async function subscriptionReply(env, m) {
@@ -1963,7 +1990,7 @@ export default {
       const offset = Math.max(0, parseInt(body.offset, 10) || 0);
       const limit = Math.min(SEND_BATCH_MAX, Math.max(1, parseInt(body.limit, 10) || SEND_BATCH_MAX));
       try {
-        return json(await sendCatalogueBatch(env, user, offset, limit, body.mode));
+        return json(await sendCatalogueBatch(env, user, offset, limit, body.mode, String(body.run || "")));
       } catch (e) {
         return json({ error: e.message }, 400);
       }
