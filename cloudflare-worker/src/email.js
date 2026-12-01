@@ -119,11 +119,15 @@ export async function emailStatus(env) {
   const set = await settingsOf(env);
   const out = { connected: !!env.BREVO_API_KEY, fromEmail: set.fromEmail, sentToday: parseInt((await env.CATALOGUE_IMAGES.get("emailday:" + istDay())) || "0", 10) || 0, dayLimit: DAY_LIMIT };
   if (!env.BREVO_API_KEY) return out;
+  // A key restricted to sending (Brevo's "Restricted" keys) can't read the account, stats or domains: those parts
+  // are then simply left out, and only a failed send shows a real problem.
   try {
-    const acc = await brevo(env, "/account");
-    out.account = acc.email || "";
-    const plan = (acc.plan || []).find((p) => p.creditsType === "sendLimit") || (acc.plan || [])[0];
-    if (plan) { out.plan = plan.type || ""; out.credits = plan.credits; }
+    const acc = await brevo(env, "/account").catch(() => null);
+    if (acc) {
+      out.account = acc.email || "";
+      const plan = (acc.plan || []).find((p) => p.creditsType === "sendLimit") || (acc.plan || [])[0];
+      if (plan) { out.plan = plan.type || ""; out.credits = plan.credits; }
+    }
     // Last 7 days of catalogue emails (Brevo's counts).
     const r = await brevo(env, "/smtp/statistics/aggregatedReport?days=7&tag=catalogue").catch(() => null);
     if (r) out.week = { sent: r.requests || 0, delivered: r.delivered || 0, opened: r.uniqueOpens || 0, clicked: r.uniqueClicks || 0,
@@ -131,8 +135,10 @@ export async function emailStatus(env) {
     // Is our domain authenticated? (Mail from an unauthenticated domain lands in Spam.)
     const domain = set.fromEmail.split("@")[1];
     if (domain) {
-      const d = await brevo(env, "/senders/domains/" + encodeURIComponent(domain)).catch(() => null);
-      out.domain = d ? { name: domain, authenticated: !!d.authenticated, verified: !!d.verified } : { name: domain, missing: true };
+      let missing = false;
+      const d = await brevo(env, "/senders/domains/" + encodeURIComponent(domain)).catch((e) => { missing = /not.?found|does not exist/i.test(e.message); return null; });
+      if (d) out.domain = { name: domain, authenticated: !!d.authenticated, verified: !!d.verified };
+      else if (missing) out.domain = { name: domain, missing: true };
     }
   } catch (e) {
     out.error = e.message;
